@@ -24,3 +24,17 @@ test('family login, protected API and streamed tutor',async()=>{
 test('missing secret fails closed',async()=>{
  assert.equal((await worker.fetch(new Request(origin),{})).status,503);
 });
+test('natural speech requires login and validates text',async()=>{
+ const denied=await worker.fetch(new Request(origin+'/api/speech',{method:'POST',headers:{Origin:origin},body:'{}'}),env);
+ assert.equal(denied.status,401);
+ const auth=await worker.fetch(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({code:env.FAMILY_ACCESS_KEY})}),env);
+ const cookie=auth.headers.get('Set-Cookie').split(';')[0];
+ const speechEnv={...env,AI:{run:async(model,params)=>{
+  assert.equal(model,'@cf/deepgram/aura-2-en');assert.equal(params.speaker,'asteria');
+  return new Response(new Uint8Array([1,2,3])).body;
+ }}};
+ const req=text=>new Request(origin+'/api/speech',{method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({text,speaker:'asteria'})});
+ const audio=await worker.fetch(req('Hello there.'),speechEnv);
+ assert.equal(audio.headers.get('Content-Type'),'audio/mpeg');assert.equal((await audio.arrayBuffer()).byteLength,3);
+ assert.equal((await worker.fetch(req('x'.repeat(501)),speechEnv)).status,400);
+});

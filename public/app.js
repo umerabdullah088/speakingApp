@@ -31,8 +31,10 @@ paths.phone='<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"
 const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let profiles=read('sp-profiles',[]), active=read('sp-active','default'), settings=read('sp-settings-v2',{...read('sp-settings',{name:'',voice:true}),ai:true});
+let profiles=read('sp-profiles',[]), active=read('sp-active','default'), settings=read('sp-settings-v2',{...read('sp-settings',{name:'',voice:true}),ai:true,naturalVoice:read('sp-settings-v2',{}).naturalVoice??true,speaker:read('sp-settings-v2',{}).speaker||'asteria'});
 let configured=null;
+let speechRequest=null,player=null,speechVersion=0;
+const audioCache=new Map();
 let all=read('sp-history',[]), level='Beginner', page='home', session=null, recognition=null, pending=null, installPrompt=null;
 const app=document.querySelector('#app');
 const stamp=()=>new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
@@ -47,11 +49,47 @@ function bubble(m){const user=m.role==='user';return '<div class="message '+(use
 function practice(){return '<button class="back" data-end>'+icon('back')+' Finish practice</button><section class="conversation"><div class="chat-head"><span class="chat-avatar">'+icon('spark')+'</span><div class="grow"><h2>'+esc(session.name)+'</h2><span class="muted">English tutor · '+session.level+'</span></div><button class="round" data-speak aria-label="Read tutor reply">'+icon('volume')+'</button></div><div class="chat" id="chat" aria-live="polite">'+session.messages.map(bubble).join('')+(pending===session?'<div class="message incoming" id="typing"><span class="chat-avatar">'+icon('spark')+'</span><div class="typing" aria-label="Tutor is typing"><i></i><i></i><i></i></div></div>':'')+'</div><form id="compose" class="compose"><button type="button" class="mic" data-mic aria-label="Speak">'+icon('mic')+'</button><input class="field grow" id="answer" placeholder="Message your tutor…" maxlength="2000" autocomplete="off" required><button class="send" aria-label="Send message">'+icon('send')+'</button></form><p id="status" class="notice" role="status">Tap the microphone or type a message. '+(settings.ai?(configured===true?'Online AI is enabled.':configured===false?'Guided mode · AI key not configured.':'Online AI requires a connection.'):'Guided practice.')+'</p></section>'}
 function custom(){return '<button class="back" data-go="home">'+icon('back')+' Back</button><div class="panel"><h2>Your own topic</h2><form id="custom-form"><label for="topic-name">Topic</label><input class="field" id="topic-name" maxlength="100" required placeholder="e.g. My first job"><label for="custom-level">Difficulty</label><select class="field" id="custom-level">'+levels.map(l=>'<option '+(l===level?'selected':'')+'>'+l+'</option>').join('')+'</select><p><button class="primary">Start conversation '+icon('arrow')+'</button></p></form></div>'}
 function progress(){let h=currentHistory();return '<h2>Your progress</h2><div class="stats section"><div class="stat"><strong>'+h.length+'</strong>Sessions</div><div class="stat"><strong>'+h.reduce((a,b)=>a+b.turns,0)+'</strong>Answers</div></div><div class="panel"><h3>Recent practice</h3>'+(h.length?h.map(x=>'<p><b>'+esc(x.name)+'</b><br><span class="muted">'+esc(x.level)+' · '+x.turns+' answers · '+new Date(x.date).toLocaleDateString()+'</span></p>').join(''):'<p class="muted">Finish a session to see it here.</p>')+'</div>'}
-function preferences(){return '<h2>Settings</h2><div class="panel"><h3>Family profiles</h3><label for="profile">Current profile</label><select class="field" id="profile"><option value="default" '+(active==='default'?'selected':'')+'>Main profile</option>'+profiles.map(p=>'<option value="'+esc(p.id)+'" '+(active===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select><form id="add-profile"><label for="new-profile">Add family member</label><div class="row"><input class="field grow" id="new-profile" maxlength="35" required placeholder="Name"><button class="secondary">Add</button></div></form><form id="settings-form"><label for="name">Your name</label><input class="field" id="name" maxlength="35" value="'+esc(name())+'"><label><input id="voice" type="checkbox" '+(settings.voice?'checked':'')+'> Read tutor replies aloud</label><label><input id="ai" type="checkbox" '+(settings.ai?'checked':'')+'> Use online AI tutor when available</label><p class="notice">When online AI is enabled, conversation text is sent to Cloudflare Workers AI. Speech recognition may use your device’s speech service.</p><p><button class="primary">Save settings</button></p><p id="saved" role="status"></p></form></div><button class="install-card" data-install>'+icon('download')+' Install SpeakPath</button>'}
+function preferences(){return '<h2>Settings</h2><div class="panel"><h3>Family profiles</h3><label for="profile">Current profile</label><select class="field" id="profile"><option value="default" '+(active==='default'?'selected':'')+'>Main profile</option>'+profiles.map(p=>'<option value="'+esc(p.id)+'" '+(active===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select><form id="add-profile"><label for="new-profile">Add family member</label><div class="row"><input class="field grow" id="new-profile" maxlength="35" required placeholder="Name"><button class="secondary">Add</button></div></form><form id="settings-form"><label for="name">Your name</label><input class="field" id="name" maxlength="35" value="'+esc(name())+'"><label><input id="voice" type="checkbox" '+(settings.voice?'checked':'')+'> Read tutor replies aloud</label><label><input id="natural" type="checkbox" '+(settings.naturalVoice!==false?'checked':'')+'> Use natural online voice</label><label for="speaker">Tutor voice</label><select class="field" id="speaker">'+[['asteria','Asteria'],['luna','Luna'],['apollo','Apollo']].map(([id,label])=>'<option value="'+id+'" '+((settings.speaker||'asteria')===id?'selected':'')+'>'+label+'</option>').join('')+'</select><p class="notice">Natural speech uses the shared Cloudflare AI allowance. Device voice is used when online speech is unavailable.</p><label><input id="ai" type="checkbox" '+(settings.ai?'checked':'')+'> Use online AI tutor when available</label><p class="notice">When online AI is enabled, conversation text is sent to Cloudflare Workers AI. Speech recognition may use your device’s speech service.</p><p><button class="primary">Save settings</button></p><p id="saved" role="status"></p></form></div><button class="install-card" data-install>'+icon('download')+' Install SpeakPath</button>'}
 function render(){let body=page==='home'?home():page==='topics'?'<h2>Choose a topic</h2>'+topicsUI():page==='practice'?practice():page==='progress'?progress():page==='settings'?preferences():custom();app.innerHTML='<main class="shell">'+header()+body+'</main>'+nav();bind();if(page==='practice')scrollChat()}
 function scrollChat(){let c=document.querySelector('#chat');if(c)c.scrollTop=c.scrollHeight}
-function stop(){if(recognition){try{recognition.abort()}catch{}recognition=null}if('speechSynthesis'in window)speechSynthesis.cancel()}
-function speak(t,force=false){if((settings.voice||force)&&'speechSynthesis'in window){speechSynthesis.cancel();let u=new SpeechSynthesisUtterance(t);u.lang='en-US';speechSynthesis.speak(u)}}
+function stop(){
+ speechVersion++;speechRequest?.abort();speechRequest=null;
+ if(player){player.pause();player=null}
+ if(recognition){try{recognition.abort()}catch{}recognition=null}
+ if('speechSynthesis'in window)speechSynthesis.cancel();
+}
+function deviceSpeak(t){
+ if(!('speechSynthesis'in window))return;
+ speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=0.94;
+ const voices=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang));
+ const preferred=voices.find(v=>/natural|enhanced|premium|samantha|ava|jenny|aria/i.test(v.name))||voices.find(v=>v.lang==='en-US');
+ if(preferred)u.voice=preferred;speechSynthesis.speak(u);
+}
+async function speak(t,force=false){
+ if(!settings.voice&&!force)return;
+ if(!t)return;
+ const version=++speechVersion;speechRequest?.abort();
+ if(player){player.pause();player=null}
+ if('speechSynthesis'in window)speechSynthesis.cancel();
+ if(settings.naturalVoice===false||!navigator.onLine||t.length>500){deviceSpeak(t);return}
+ const speaker=settings.speaker||'asteria',key=speaker+'|'+t;
+ try{
+  let blob=audioCache.get(key);
+  if(!blob){
+   speechRequest=new AbortController();
+   const response=await fetch('/api/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t,speaker}),signal:speechRequest.signal});
+   if(!response.ok||!response.headers.get('Content-Type')?.startsWith('audio/'))throw Error('voice unavailable');
+   blob=await response.blob();if(!blob.size)throw Error('empty audio');
+   if(audioCache.size>=12)audioCache.delete(audioCache.keys().next().value);
+   audioCache.set(key,blob);
+  }
+  if(version!==speechVersion)return;
+  const url=URL.createObjectURL(blob),audio=new Audio(url);player=audio;
+  const cleanup=()=>{URL.revokeObjectURL(url);if(player===audio)player=null};
+  audio.onended=cleanup;audio.onerror=cleanup;audio.onpause=cleanup;
+  try{await audio.play()}catch{cleanup();if(version===speechVersion){const status=document.querySelector('#status');if(status)status.textContent='Tap the speaker button to play the tutor reply.'}}
+ }catch{if(version===speechVersion)deviceSpeak(t)}
+}
 function finish(){stop();if(session?.turns){all.unshift({profile:active,name:session.name,level:session.level,turns:session.turns,date:new Date().toISOString()});save('sp-history',all)}session=null;pending=null}
 function go(p){if(page==='practice')finish();else stop();page=p;render()}
 function start(n,l,q){stop();session={name:n,level:l,turns:0,messages:[{role:'assistant',text:q||'Let’s talk about '+n+'. What would you like to share?',time:stamp()}]};page='practice';render();speak(session.messages[0].text)}
@@ -100,6 +138,6 @@ function bind(){
  document.querySelector('#custom-form')?.addEventListener('submit',e=>{e.preventDefault();let n=document.querySelector('#topic-name').value.trim();if(n)start(n,document.querySelector('#custom-level').value)});
  document.querySelector('#profile')?.addEventListener('change',e=>switchProfile(e.target.value));
  document.querySelector('#add-profile')?.addEventListener('submit',e=>{e.preventDefault();let n=document.querySelector('#new-profile').value.trim();if(!n)return;let id=globalThis.crypto?.randomUUID?.()||String(Date.now());profiles.push({id,name:n});save('sp-profiles',profiles);switchProfile(id)});
- document.querySelector('#settings-form')?.addEventListener('submit',e=>{e.preventDefault();settings={name:document.querySelector('#name').value.trim(),voice:document.querySelector('#voice').checked,ai:document.querySelector('#ai').checked};if(active==='default')save('sp-main-name',settings.name);else{profiles=profiles.map(p=>p.id===active?{...p,name:settings.name}:p);save('sp-profiles',profiles)}save('sp-settings-v2',settings);document.querySelector('#saved').textContent='Settings saved.'});
+ document.querySelector('#settings-form')?.addEventListener('submit',e=>{e.preventDefault();settings={name:document.querySelector('#name').value.trim(),voice:document.querySelector('#voice').checked,naturalVoice:document.querySelector('#natural').checked,speaker:document.querySelector('#speaker').value,ai:document.querySelector('#ai').checked};if(active==='default')save('sp-main-name',settings.name);else{profiles=profiles.map(p=>p.id===active?{...p,name:settings.name}:p);save('sp-profiles',profiles)}save('sp-settings-v2',settings);document.querySelector('#saved').textContent='Settings saved.'});
 }
 render();fetch('/api/config').then(r=>r.json()).then(c=>{configured=c.configured;if(page==='practice'){const status=document.querySelector('#status');if(status&&configured===false)status.textContent='Guided mode · online AI is not configured.'}}).catch(()=>{configured=false});if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});

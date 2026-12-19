@@ -51,3 +51,11 @@ Open http://localhost:3000. This preview runs guided practice only. To test the 
 - https://developers.cloudflare.com/workers-ai/platform/pricing/
 - https://developers.cloudflare.com/workers/platform/pricing/
 - https://developers.cloudflare.com/workers-ai/configuration/bindings/
+
+## Natural tutor voice
+
+SpeakPath now offers Cloudflare's Deepgram Aura-2 English voices. In Settings, enable natural online voice and choose Asteria, Luna or Apollo. Read tutor replies aloud must also be enabled for automatic playback. The speaker button plays the last reply on demand.
+
+Natural audio consumes the same free Workers AI allowance as chat. Aura-2 currently uses about 2,727 Neurons per 1,000 input characters. When unavailable, SpeakPath uses the device voice. Keep Workers on Free. On phones, tap the speaker button if automatic playback is blocked.
+
+To update an existing deployment, replace worker.mjs and the public folder with the updated files in your existing project, then run npx wrangler deploy. The existing FAMILY_ACCESS_KEY secret remains on the same Worker.

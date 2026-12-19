@@ -54,6 +54,17 @@ export default {
    return login();
   }
   if(url.pathname==='/api/config'&&request.method==='GET')return json({configured:true,provider:'Cloudflare Workers AI'});
+  if(url.pathname==='/api/speech'&&request.method==='POST'){
+   try{
+    const raw=await request.text();if(raw.length>2000)return json({error:'Too large'},413);
+    const input=JSON.parse(raw);
+    if(typeof input.text!=='string'||!input.text.trim()||input.text.length>500)return json({error:'Invalid text'},400);
+    const speaker=['asteria','luna','apollo'].includes(input.speaker)?input.speaker:'asteria';
+    const audio=await env.AI.run('@cf/deepgram/aura-2-en',{text:input.text.trim(),speaker,encoding:'mp3'});
+    if(!(audio instanceof ReadableStream))throw Error('Invalid audio');
+    return new Response(audio,{headers:{'Content-Type':'audio/mpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+   }catch(e){return json({error:'Natural voice unavailable or free quota reached'},String(e).includes('429')?429:503)}
+  }
   if(url.pathname==='/api/chat'&&request.method==='POST'){
    try{
     const raw=await request.text();if(raw.length>16000)return json({error:'Too large'},413);
